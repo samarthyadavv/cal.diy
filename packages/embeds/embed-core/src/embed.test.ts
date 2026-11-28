@@ -365,6 +365,59 @@ describe("Cal", () => {
       expect(cal.iframeReady).toBe(true);
       expect(cal.iframe!.style.visibility).toBe("");
     });
+
+    it("persists ui updates made after iframeReady and replays them in order after iframe reload", () => {
+      const cal = new CalClass("ui-persist-ns", []);
+      const host = document.createElement("div");
+      document.body.appendChild(host);
+
+      cal.api.init("ui-persist-ns", {});
+      cal.api.inline({ calLink: "user/30min", elementOrSelector: host });
+      cal.api.ui({ layout: "month_view" });
+
+      const postMessageSpy = vi.fn();
+      Object.defineProperty(cal.iframe, "contentWindow", {
+        value: { postMessage: postMessageSpy },
+        configurable: true,
+      });
+
+      expect(fireIframeReady("ui-persist-ns")).toEqual([]);
+      expect(cal.iframeDoQueue).toEqual([{ method: "ui", arg: { layout: "month_view" } }]);
+
+      postMessageSpy.mockClear();
+
+      // Dynamically call init and ui a second time while iframeReady is true
+      cal.api.init("ui-persist-ns", {});
+      cal.api.ui({ layout: "week_view" });
+
+      expect(postMessageSpy).toHaveBeenCalledWith(
+        { originator: "CAL", method: "ui", arg: { layout: "week_view" } },
+        "*"
+      );
+      expect(cal.iframeDoQueue).toEqual([
+        { method: "ui", arg: { layout: "month_view" } },
+        { method: "ui", arg: { layout: "week_view" } },
+      ]);
+
+      // Simulate iframe reset/reload
+      postMessageSpy.mockClear();
+      cal.loadInIframe({
+        calLink: "user/30min",
+        config: {},
+        calOrigin: null,
+        iframe: cal.iframe!,
+      });
+      expect(fireIframeReady("ui-persist-ns")).toEqual([]);
+
+      const uiMessages = postMessageSpy.mock.calls
+        .map((call) => call[0])
+        .filter((msg) => msg.method === "ui");
+      expect(uiMessages).toEqual([
+        { originator: "CAL", method: "ui", arg: { layout: "month_view" } },
+        { originator: "CAL", method: "ui", arg: { layout: "week_view" } },
+      ]);
+      expect(cal.iframeDoQueue).toHaveLength(2);
+    });
   });
 
   /**
